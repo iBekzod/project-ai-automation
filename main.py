@@ -43,6 +43,7 @@ import github_ops
 import updater
 from bot_state import state as bot_state
 import budget
+import i18n
 import crm_bugs
 import team
 from claude_runner import (
@@ -1097,6 +1098,11 @@ async def _supersede_ack(ctx, ack: OngoingAck, new_text: str) -> None:
     db.remove_ongoing_ack(ack.ack_message_id)
 
 
+def _lang(text: str | None) -> str:
+    """Language of a chat message (uz/ru/en); config.DEFAULT_LANG when ambiguous."""
+    return i18n.detect_language(text, getattr(config, "DEFAULT_LANG", i18n.DEFAULT_LANG))
+
+
 async def _ensure_active_chat(user_id: int, seed_text: str) -> chat_sessions.ChatSession:
     """Return the active chat, creating a default one if none exists."""
     active = chat_sessions.active_session(user_id)
@@ -1127,7 +1133,7 @@ async def _run_chat_turn(
     """
     session = chat_sessions.get_user_chats(user_id).sessions.get(session_name)
     if session is None:
-        await reply_to_msg.reply_text(f"Chat '{session_name}' topilmadi.")
+        await reply_to_msg.reply_text(i18n.tr("chat_not_found", _lang(text), name=session_name))
         return
     image_strs = [str(p) for p in (image_paths or [])]
     try:
@@ -1139,7 +1145,7 @@ async def _run_chat_turn(
             priority=budget.CRITICAL, _kind="chat",
         )
         chat_sessions.record_turn(user_id, session_name, new_sid)
-        out = response or "(bo'sh javob)"
+        out = response or i18n.tr("empty_reply", _lang(text))
         # Plain brackets — Telegram's legacy Markdown only treats `[text](url)`
         # as a link, so a bare `[name]` renders as text.
         prefix = f"*[{session_name}]*\n"
@@ -1147,14 +1153,14 @@ async def _run_chat_turn(
     except asyncio.CancelledError:
         log.info("chat turn cancelled: user=%s session=%s", user_id, session_name)
         try:
-            await reply_to_msg.reply_text(f"[{session_name}] to'xtatildi.")
+            await reply_to_msg.reply_text(i18n.tr("chat_stopped", _lang(text), name=session_name))
         except Exception:  # noqa: BLE001
             pass
         raise
     except Exception as exc:  # noqa: BLE001
         log.exception("chat turn failed: %s", exc)
         try:
-            await reply_to_msg.reply_text(f"[{session_name}] xato: {exc}")
+            await reply_to_msg.reply_text(i18n.tr("chat_error", _lang(text), name=session_name, err=exc))
         except Exception:  # noqa: BLE001
             pass
     finally:
@@ -1271,16 +1277,16 @@ async def _handle_agent_dm(ctx, msg, text: str, has_image: bool) -> None:
         response, new_sid = await run_capped(
             agent_chat,
             session.session_id,
-            text or "(rasm yuborildi, matn yo'q)",
+            text or i18n.tr("image_only", _lang(text)),
             image_paths,
             priority=budget.CRITICAL, _kind="agent",
         )
         if new_sid:
             chat_sessions.record_turn(user_id, session.name, new_sid)
-        await _send_chat_reply(msg, response or "(bo'sh javob)")
+        await _send_chat_reply(msg, response or i18n.tr("empty_reply", _lang(text)))
     except Exception as exc:  # noqa: BLE001
         log.exception("agent dm failed")
-        await msg.reply_text(f"Bajarilmadi: {exc}")
+        await msg.reply_text(i18n.tr("agent_failed", _lang(text), err=exc))
     finally:
         if image_path:
             _cleanup_image(image_path)
@@ -1444,7 +1450,7 @@ async def on_dm(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         # One-shot read-only Q&A. Uses chat-mode with an ephemeral (non-resumed)
         # session — no entry added to chats.json. Cheapest path.
         log.info("dm ASK (reason=%s): %s", reason, text[:80])
-        thinking = await msg.reply_text("Savol tahlil qilinmoqda...")
+        thinking = await msg.reply_text(i18n.tr("thinking", _lang(text)))
         try:
             response, _ = await run_capped(
                 chat_with_claude,
@@ -1454,11 +1460,11 @@ async def on_dm(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 priority=budget.CRITICAL, _kind="chat",
             )
             await thinking.delete()
-            await _send_chat_reply(msg, response or "(bo'sh javob)")
+            await _send_chat_reply(msg, response or i18n.tr("empty_reply", _lang(text)))
         except Exception as exc:  # noqa: BLE001
             log.exception("ASK failed")
             try:
-                await thinking.edit_text(f"Savolga javob berilmadi: {exc}")
+                await thinking.edit_text(i18n.tr("ask_failed_dm", _lang(text), err=exc))
             except Exception:  # noqa: BLE001
                 pass
         finally:
@@ -1616,19 +1622,17 @@ async def cmd_ask(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     question = " ".join(ctx.args or []).strip()
     if not question:
-        await update.effective_message.reply_text(
-            "Ishlatish: `/ask <savol>`. Misol: `/ask OrderService nima qiladi?`"
-        )
+        await update.effective_message.reply_text(i18n.tr("ask_usage", _lang(update.effective_message.text)))
         return
-    thinking = await update.effective_message.reply_text("Savol tahlil qilinmoqda...")
+    thinking = await update.effective_message.reply_text(i18n.tr("thinking", _lang(question)))
     try:
         response, _ = await run_capped(chat_with_claude, None, question, None)
         await thinking.delete()
-        await _send_chat_reply(update.effective_message, response or "(bo'sh javob)")
+        await _send_chat_reply(update.effective_message, response or i18n.tr("empty_reply", _lang(question)))
     except Exception as exc:  # noqa: BLE001
         log.exception("/ask failed")
         try:
-            await thinking.edit_text(f"Javob berilmadi: {exc}")
+            await thinking.edit_text(i18n.tr("ask_failed", _lang(question), err=exc))
         except Exception:  # noqa: BLE001
             pass
 

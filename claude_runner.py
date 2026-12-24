@@ -13,6 +13,7 @@ import time
 import budget
 import config
 import db
+import i18n
 
 log = logging.getLogger(__name__)
 
@@ -827,8 +828,9 @@ def agent_chat(
     with --resume, so the conversation keeps its context across messages.
     """
     text = (message or "").strip()
+    lang = i18n.detect_language(text, getattr(config, "DEFAULT_LANG", i18n.DEFAULT_LANG))
     if not text and not image_paths:
-        return ("(bo'sh xabar)", session_id)
+        return (i18n.tr("empty_msg", lang), session_id)
 
     image_note = ""
     if image_paths:
@@ -841,7 +843,7 @@ def agent_chat(
         "{deploy_rule}",
         DEPLOY_RULE_BLOCKED if getattr(config, "DRY_RUN", True) else DEPLOY_RULE_ALLOWED,
     )
-    full_prompt = header + text + image_note
+    full_prompt = i18n.language_directive(text, getattr(config, "DEFAULT_LANG", i18n.DEFAULT_LANG)) + header + text + image_note
 
     cli = _resolve_cli(config.CLAUDE_CLI)
     args = [cli, "--print", "--output-format", "json", *_add_dir_args()]
@@ -874,24 +876,24 @@ def agent_chat(
             errors="replace",
         )
     except subprocess.TimeoutExpired:
-        return (f"Vaqt tugadi ({effective_timeout}s). Vazifani kichikroq bo'laklarga bo'ling.", session_id)
+        return (i18n.tr("agent_timeout", lang, s=effective_timeout), session_id)
     except FileNotFoundError:
-        return ("Claude CLI topilmadi — Sozlamalarda CLAUDE_CLI yo'lini ko'rsating.", session_id)
+        return (i18n.tr("cli_missing", lang), session_id)
 
     if result.returncode != 0:
         log.error("agent claude failed rc=%s stderr=%s", result.returncode, (result.stderr or "")[:400])
-        return (f"Claude xato qaytardi (rc={result.returncode}).", session_id)
+        return (i18n.tr("agent_rc", lang, rc=result.returncode), session_id)
 
     try:
         payload = json.loads(result.stdout or "{}")
     except json.JSONDecodeError:
-        return ((result.stdout or "").strip()[:3500] or "(bo'sh javob)", session_id)
+        return ((result.stdout or "").strip()[:3500] or i18n.tr("empty_reply", lang), session_id)
 
     reply = (payload.get("result") or "").strip()
     new_sid = payload.get("session_id")
     db.record_usage("agent", payload, ok=True)
 
-    return (reply or "(bo'sh javob)", new_sid if not session_id else None)
+    return (reply or i18n.tr("empty_reply", lang), new_sid if not session_id else None)
 
 # =============================================================================
 # Chat mode — multi-turn Claude Code conversation per session.
@@ -926,8 +928,9 @@ def chat_with_claude(
     verified to work in --print mode.
     """
     text = (message or "").strip()
+    lang = i18n.detect_language(text, getattr(config, "DEFAULT_LANG", i18n.DEFAULT_LANG))
     if not text and not image_paths:
-        return ("(bo'sh xabar)", session_id)
+        return (i18n.tr("empty_msg", lang), session_id)
 
     image_note = ""
     if image_paths:
@@ -937,7 +940,7 @@ def chat_with_claude(
             f"{lines}\n"
         )
 
-    full_prompt = CHAT_PROMPT_HEADER + text + image_note
+    full_prompt = i18n.language_directive(text, getattr(config, "DEFAULT_LANG", i18n.DEFAULT_LANG)) + CHAT_PROMPT_HEADER + text + image_note
 
     cli = _resolve_cli(config.CLAUDE_CLI)
     args = [cli, "--print", "--output-format", "json", *_add_dir_args()]
@@ -974,7 +977,7 @@ def chat_with_claude(
         raise
     except subprocess.TimeoutExpired:
         log.error("chat: claude call timed out after %ss", effective_timeout)
-        return ("(javob vaqt tugashi tufayli qaytmadi)", session_id)
+        return (i18n.tr("timeout", lang), session_id)
 
     if result.returncode != 0:
         log.error(
@@ -984,13 +987,13 @@ def chat_with_claude(
             (result.stdout or "")[:200],
         )
         return (
-            f"(Claude xato {result.returncode} bilan chiqdi — loglarni tekshiring)",
+            i18n.tr("claude_rc", lang, rc=result.returncode),
             session_id,
         )
 
     stdout = (result.stdout or "").strip()
     if not stdout:
-        return ("(bo'sh javob)", session_id)
+        return (i18n.tr("empty_reply", lang), session_id)
 
     # Parse Claude's JSON envelope. Fall back to raw stdout if JSON parse fails.
     try:
@@ -1002,8 +1005,8 @@ def chat_with_claude(
         # runaway conversation shows up first.
         db.record_usage("chat", envelope, ok=True)
         if new_sid and not session_id:
-            return (text_out.strip() or "(bo'sh javob)", new_sid)
-        return (text_out.strip() or "(bo'sh javob)", session_id)
+            return (text_out.strip() or i18n.tr("empty_reply", lang), new_sid)
+        return (text_out.strip() or i18n.tr("empty_reply", lang), session_id)
     except json.JSONDecodeError:
         log.warning("chat: claude stdout not JSON; using raw text")
         db.record_usage("chat", None, ok=False)

@@ -99,6 +99,10 @@ PROD_BRANCH: str = os.getenv("PROD_BRANCH", "dev")
 
 TRIGGER_KEYWORDS: list[str] = _list_str("TRIGGER_KEYWORDS")
 DRY_RUN: bool = _bool("DRY_RUN", True)
+# Chat-surface default language when a message is ambiguous: uz (Latin) | ru | en.
+DEFAULT_LANG: str = os.getenv("DEFAULT_LANG", "uz").strip().lower()
+if DEFAULT_LANG not in ("uz", "ru", "en"):
+    DEFAULT_LANG = "uz"
 
 CLAUDE_CLI: str = os.getenv("CLAUDE_CLI", "claude")
 # Default 900s (15 min). Each analysis does two Claude CLI calls; Pass 1
